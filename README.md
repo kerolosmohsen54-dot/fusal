@@ -13,4 +13,9 @@ python3 server.py
 
 ## التخزين
 
-يحفظ الخادم المحادثات في `chat-data.json`. الملف مستبعد من Git ولا يجب رفعه إلى مستودع عام.
+يحفظ التشغيل المحلي المحادثات في `chat-data.json`. الملف مستبعد من Git ولا يجب رفعه إلى مستودع عام.
+
+على Vercel، اربط مشروعك بـ Upstash Redis أو Vercel KV وأضف متغيرات البيئة:
+
+- `KV_REST_API_URL`
+- `KV_REST_API_TOKEN`

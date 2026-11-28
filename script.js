@@ -23,10 +23,31 @@ function escapeText(text) {
 }
 
 async function loadMessages() {
-  const response = await fetch(`/api/chats/${encodeURIComponent(sessionId)}`);
-  if (!response.ok) return [];
-  const chat = await response.json();
-  return chat.messages || [];
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(sessionId)}`);
+    if (response.ok) {
+      const chat = await response.json();
+      return chat.messages || [];
+    }
+  } catch {}
+
+  try {
+    const chats = JSON.parse(localStorage.getItem("faisal-local-chats") || "{}");
+    return chats[sessionId]?.messages || [];
+  } catch {
+    return [];
+  }
+}
+
+async function saveLocalChat(chat) {
+  const chats = JSON.parse(localStorage.getItem("faisal-local-chats") || "{}");
+  chats[chat.id] = chat;
+  localStorage.setItem("faisal-local-chats", JSON.stringify(chats));
+  window.dispatchEvent(new StorageEvent("storage", {
+    key: "faisal-local-chats",
+    newValue: JSON.stringify(chats),
+  }));
+  return chat;
 }
 
 async function renderMessages() {
@@ -60,6 +81,47 @@ document.getElementById("openChat").addEventListener("click", () => openPanel(ch
 document.getElementById("closeChat").addEventListener("click", closePanels);
 overlay.addEventListener("click", closePanels);
 
+document.getElementById("newVisitorChat").addEventListener("click", async () => {
+  let chat = null;
+  try {
+    const response = await fetch("/api/chats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "محادثة جديدة" }),
+    });
+    if (response.ok) chat = await response.json();
+  } catch {}
+
+  if (!chat) {
+    const now = new Date().toISOString();
+    chat = {
+      id: `chat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: "محادثة جديدة",
+      messages: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  sessionId = chat.id;
+  localStorage.setItem(STORAGE_KEY, sessionId);
+  await saveLocalChat(chat);
+  await renderMessages();
+});
+
+document.getElementById("newVisitorChat").addEventListener("click", async () => {
+  const response = await fetch("/api/chats", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title: "محادثة جديدة" }),
+  });
+  if (!response.ok) return;
+  const chat = await response.json();
+  sessionId = chat.id;
+  localStorage.setItem(STORAGE_KEY, sessionId);
+  await renderMessages();
+});
+
 document.querySelectorAll(".job-chat").forEach((button) => {
   button.addEventListener("click", async () => {
     const text = `مرحبًا، أنا مهتم بوظيفة: ${button.dataset.job}`;
@@ -69,11 +131,28 @@ document.querySelectorAll(".job-chat").forEach((button) => {
 });
 
 async function sendMessage(text) {
-  await fetch(`/api/chats/${encodeURIComponent(sessionId)}/messages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sender: "visitor", text })
-  });
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(sessionId)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "visitor", text }),
+    });
+    if (!response.ok) throw new Error("API unavailable");
+  } catch {
+    const messages = await loadMessages();
+    messages.push({
+      id: `visitor-${Date.now()}`,
+      sender: "visitor",
+      text,
+      createdAt: new Date().toISOString(),
+    });
+    await saveLocalChat({
+      id: sessionId,
+      title: "محادثة جديدة",
+      messages,
+      updatedAt: new Date().toISOString(),
+    });
+  }
   await renderMessages();
 }
 

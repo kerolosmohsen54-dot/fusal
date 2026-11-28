@@ -10,19 +10,49 @@ function formatTime(date) {
   return new Intl.DateTimeFormat("ar-EG", { hour: "numeric", minute: "2-digit" }).format(new Date(date));
 }
 
-async function loadChats() {
-  const response = await fetch("/api/chats");
-  const data = await response.json();
-  const chats = data.chats || [];
-  const list = document.getElementById("chatList");
+function getLocalChats() {
+  try {
+    return JSON.parse(localStorage.getItem("faisal-local-chats") || "{}");
+  } catch {
+    return {};
+  }
+}
 
+function saveLocalChats(chats) {
+  localStorage.setItem("faisal-local-chats", JSON.stringify(chats));
+  window.dispatchEvent(new StorageEvent("storage", {
+    key: "faisal-local-chats",
+    newValue: JSON.stringify(chats),
+  }));
+}
+
+async function loadChats() {
+  let chats = [];
+
+  try {
+    const response = await fetch("/api/chats");
+    if (response.ok) {
+      const data = await response.json();
+      chats = data.chats || [];
+    }
+  } catch {}
+
+  if (!chats.length) {
+    chats = Object.values(getLocalChats()).sort((a, b) =>
+      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
+    );
+  }
+
+  const list = document.getElementById("chatList");
   list.innerHTML = chats.map((chat) => {
     const last = chat.messages[chat.messages.length - 1];
-    const preview = last ? last.text : "لا توجد رسائل بعد";
     return `
       <button class="chat-item ${chat.id === activeChatId ? "active" : ""}" type="button" data-chat-id="${chat.id}">
         <span class="chat-item-avatar">ز</span>
-        <span class="chat-item-copy"><strong>${escapeText(chat.title)}</strong><span>${escapeText(preview)}</span></span>
+        <span class="chat-item-copy">
+          <strong>${escapeText(chat.title)}</strong>
+          <span>${escapeText(last ? last.text : "لا توجد رسائل بعد")}</span>
+        </span>
       </button>
     `;
   }).join("");
@@ -34,10 +64,17 @@ async function loadChats() {
 
 async function openChat(chatId) {
   activeChatId = chatId;
-  const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
-  const chat = await response.json();
-  document.getElementById("chatTitle").textContent = chat.title;
+  let chat = null;
 
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(chatId)}`);
+    if (response.ok) chat = await response.json();
+  } catch {}
+
+  if (!chat) chat = getLocalChats()[chatId];
+  if (!chat) chat = { id: chatId, title: "محادثة جديدة", messages: [] };
+
+  document.getElementById("chatTitle").textContent = chat.title;
   const conversation = document.getElementById("conversation");
   conversation.innerHTML = chat.messages.length
     ? chat.messages.map((message) => `
@@ -47,18 +84,30 @@ async function openChat(chatId) {
       </div>
     `).join("")
     : `<div class="empty-state"><div>F</div><h1>${escapeText(chat.title)}</h1><p>ابدأ الرد على هذه المحادثة.</p></div>`;
-
   conversation.scrollTop = conversation.scrollHeight;
   await loadChats();
 }
 
 document.getElementById("newChat").addEventListener("click", async () => {
-  const response = await fetch("/api/chats", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title: "محادثة جديدة" })
-  });
-  const chat = await response.json();
+  let chat = null;
+
+  try {
+    const response = await fetch("/api/chats", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "محادثة جديدة" }),
+    });
+    if (response.ok) chat = await response.json();
+  } catch {}
+
+  if (!chat) {
+    const now = new Date().toISOString();
+    chat = { id: `chat-${Date.now()}`, title: "محادثة جديدة", messages: [], createdAt: now, updatedAt: now };
+  }
+
+  const chats = getLocalChats();
+  chats[chat.id] = chat;
+  saveLocalChats(chats);
   await loadChats();
   await openChat(chat.id);
 });
@@ -71,13 +120,42 @@ document.getElementById("replyForm").addEventListener("submit", async (event) =>
   const text = input.value.trim();
   if (!text) return;
 
-  await fetch(`/api/chats/${encodeURIComponent(activeChatId)}/messages`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sender: "admin", text })
+  let savedByApi = false;
+  try {
+    const response = await fetch(`/api/chats/${encodeURIComponent(activeChatId)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sender: "admin", text }),
+    });
+    savedByApi = response.ok;
+  } catch {}
+
+  const chats = getLocalChats();
+  const chat = chats[activeChatId] || {
+    id: activeChatId,
+    title: "محادثة جديدة",
+    messages: [],
+  };
+  chat.messages.push({
+    id: `admin-${Date.now()}`,
+    sender: "admin",
+    text,
+    createdAt: new Date().toISOString(),
   });
+  chat.updatedAt = new Date().toISOString();
+  chats[activeChatId] = chat;
+  saveLocalChats(chats);
+
   input.value = "";
   await openChat(activeChatId);
+  void savedByApi;
+});
+
+window.addEventListener("storage", (event) => {
+  if (event.key === "faisal-local-chats") {
+    loadChats();
+    if (activeChatId) openChat(activeChatId);
+  }
 });
 
 loadChats();

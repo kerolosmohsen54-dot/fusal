@@ -37,11 +37,18 @@ async function loadChats() {
     }
   } catch {}
 
-  if (!chats.length) {
-    chats = Object.values(getLocalChats()).sort((a, b) =>
-      String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
-    );
-  }
+  const localChats = Object.values(getLocalChats());
+  const merged = new Map();
+  chats.forEach((chat) => merged.set(chat.id, chat));
+  localChats.forEach((chat) => {
+    const apiChat = merged.get(chat.id);
+    if (!apiChat || String(chat.updatedAt || "").localeCompare(String(apiChat.updatedAt || "")) >= 0) {
+      merged.set(chat.id, chat);
+    }
+  });
+  chats = [...merged.values()].sort((a, b) =>
+    String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")),
+  );
 
   const list = document.getElementById("chatList");
   list.innerHTML = chats.map((chat) => {
